@@ -1,0 +1,95 @@
+// Hybrid search over the asking user's own, current document versions only.
+// Vector search finds passages that mean the same thing; keyword search finds exact terms,
+// codes and numbers that embeddings blur (clause numbers, product codes, figures in tables).
+// The two rankings are merged with reciprocal rank fusion. The search is exact (no ANN index):
+// one user's corpus is small enough, and an approximate index can silently drop the one
+// passage that holds the answer.
+import pgvector from 'pgvector/pg';
+import { pool } from '../db.js';
+import { config } from '../config.js';
+import { embed } from './llm.js';
+
+export interface Passage {
+  id: string;
+  documentId: string;
+  title: string;
+  version: number;
+  content: string;
+  pageStart: number | null;
+  pageEnd: number | null;
+  kind: 'text' | 'table';
+  suspicious: boolean;
+  similarity: number;
+  keywordRank: number | null;
+}
+
+const STOP = new Set(
+  'a an and are as at be by can do does for from has have how i in is it its me my of on or our that the their them there these this to was we what when where which who why will with you your about into than then they not no yes any all should would could'.split(' '),
+);
+
+// Builds an OR query for to_tsquery from the question. Only letters, digits and the dots /
+// commas inside numbers survive ("4.2", "4,80,000"), so the result is always valid tsquery
+// syntax. Numbers are kept even when short: clause and row numbers are what people ask about.
+// \p{M} keeps combining marks (Hindi and other Indic vowel signs) inside their words.
+export function keywordQuery(question: string): string {
+  const terms = (question.toLowerCase().match(/[\p{L}\p{M}\p{N}]+(?:[.,]\p{N}+)*/gu) ?? []).filter(
+    (t) => (t.length > 1 || /\p{N}/u.test(t)) && !STOP.has(t),
+  );
+  return [...new Set(terms)].slice(0, 24).join(' | ');
+}
+
+export async function retrieve(userId: string, question: string, documentIds: string[] | null): Promise<Passage[]> {
+  const [qvec] = await embed([question], 'query');
+  const kw = keywordQuery(question);
+  const r = await pool.query(
+    `WITH active AS (
+       SELECT c.id, c.document_id, c.content, c.page_start, c.page_end, c.kind, c.suspicious, c.embedding, c.tsv,
+              d.title, v.version
+       FROM chunks c
+       JOIN documents d ON d.id = c.document_id
+       JOIN document_versions v ON v.id = c.version_id
+       WHERE c.user_id = $1 AND d.user_id = $1
+         AND v.status = 'ready' AND v.version = d.current_version
+         AND ($4::uuid[] IS NULL OR c.document_id = ANY($4::uuid[]))
+     ),
+     vec AS (
+       SELECT id, row_number() OVER (ORDER BY embedding <=> $2::vector) AS rnk
+       FROM active ORDER BY embedding <=> $2::vector LIMIT 40
+     ),
+     kw AS (
+       SELECT a.id, row_number() OVER (ORDER BY ts_rank_cd(a.tsv, q) DESC) AS rnk
+       FROM active a, to_tsquery('english', $3) q
+       WHERE $3 <> '' AND a.tsv @@ q
+       ORDER BY ts_rank_cd(a.tsv, q) DESC LIMIT 40
+     )
+     SELECT a.id, a.document_id, a.title, a.version, a.content, a.page_start, a.page_end, a.kind, a.suspicious,
+            1 - (a.embedding <=> $2::vector) AS similarity, kw.rnk AS keyword_rank,
+            COALESCE(1.0 / (60 + vec.rnk), 0) + COALESCE(1.0 / (60 + kw.rnk), 0) AS score
+     FROM active a
+     LEFT JOIN vec ON vec.id = a.id
+     LEFT JOIN kw ON kw.id = a.id
+     WHERE vec.id IS NOT NULL OR kw.id IS NOT NULL
+     ORDER BY score DESC
+     LIMIT $5`,
+    [userId, pgvector.toSql(qvec), kw, documentIds && documentIds.length ? documentIds : null, config.retrieval.topK * 2],
+  );
+  const min = config.retrieval.minSimilarity;
+  return r.rows
+    .map((row) => ({
+      id: row.id,
+      documentId: row.document_id,
+      title: row.title,
+      version: row.version,
+      content: row.content,
+      pageStart: row.page_start,
+      pageEnd: row.page_end,
+      kind: row.kind,
+      suspicious: row.suspicious,
+      similarity: Number(row.similarity),
+      keywordRank: row.keyword_rank === null ? null : Number(row.keyword_rank),
+    }))
+    // Weak passages are dropped before the model sees them: a near-miss passage is how a model
+    // ends up answering a question the documents do not answer.
+    .filter((p) => p.similarity >= min || (p.keywordRank !== null && p.keywordRank <= 5 && p.similarity >= min - config.retrieval.keywordMargin))
+    .slice(0, config.retrieval.topK);
+}
