@@ -38,6 +38,55 @@ export function keywordQuery(question: string): string {
   return [...new Set(terms)].slice(0, 24).join(' | ');
 }
 
+// Questions about a whole document ("what is in this file?", "summarise it") match no single
+// passage, so search alone returns scattered pieces and the model rightly says it cannot tell.
+// For these, the opening passages (title, contents, introduction) are added.
+const OVERVIEW = [
+  /\b(summar(y|ise|ize|ies|ising|izing)|overview|outline|gist|tl;?dr|table of contents)\b/i,
+  /\bwhat('?s| is| are)?\b.{0,25}\b(in|inside|about|covered)\b.{0,15}\b(this|the|that|my|these|uploaded)\b.{0,12}\b(files?|documents?|docs?|pdfs?)\b/i,
+  /\b(check|read|explain|describe|review|tell me about)\b.{0,15}\b(this|the|that|my|these)\b.{0,12}\b(files?|documents?|docs?|pdfs?)\b/i,
+  /\bwhat (is|are) (this|these|it|they) (all )?about\b/i,
+  /\bwhat('?s| is| are)\s+(this|these|the|that|my)\s+(files?|documents?|docs?|pdfs?)\s+(all\s+)?about\b/i,
+  /\b(files?|documents?|docs?|pdfs?)\b.{0,25}\b(kya (hai|likha|diya)|ke baare)/i,
+];
+
+export function isOverviewQuestion(question: string): boolean {
+  return OVERVIEW.some((re) => re.test(question));
+}
+
+// Opening passages of the selected documents, or of the most recently updated ones (at most 3).
+export async function openingPassages(userId: string, documentIds: string[] | null): Promise<Passage[]> {
+  const docs = await pool.query(
+    `SELECT d.id FROM documents d JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version
+     WHERE d.user_id = $1 AND v.status = 'ready' AND ($2::uuid[] IS NULL OR d.id = ANY($2::uuid[]))
+     ORDER BY d.updated_at DESC LIMIT 3`,
+    [userId, documentIds && documentIds.length ? documentIds : null],
+  );
+  if (!docs.rowCount) return [];
+  const perDoc = docs.rowCount === 1 ? 4 : 2;
+  const r = await pool.query(
+    `SELECT c.id, c.document_id, c.content, c.page_start, c.page_end, c.kind, c.suspicious, d.title, v.version
+     FROM chunks c JOIN documents d ON d.id = c.document_id JOIN document_versions v ON v.id = c.version_id
+     WHERE c.user_id = $1 AND d.user_id = $1 AND c.document_id = ANY($2::uuid[]) AND v.version = d.current_version
+       AND c.ordinal < $3
+     ORDER BY d.updated_at DESC, c.ordinal`,
+    [userId, docs.rows.map((d) => d.id), perDoc],
+  );
+  return r.rows.map((row) => ({
+    id: row.id,
+    documentId: row.document_id,
+    title: row.title,
+    version: row.version,
+    content: row.content,
+    pageStart: row.page_start,
+    pageEnd: row.page_end,
+    kind: row.kind,
+    suspicious: row.suspicious,
+    similarity: 0,
+    keywordRank: null,
+  }));
+}
+
 export async function retrieve(userId: string, question: string, documentIds: string[] | null): Promise<Passage[]> {
   const [qvec] = await embed([question], 'query');
   const kw = keywordQuery(question);

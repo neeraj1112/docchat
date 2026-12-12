@@ -1,6 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import { looksLikeInstructions } from './guard.js';
-import { keywordQuery } from './retrieve.js';
+import { isOverviewQuestion, keywordQuery } from './retrieve.js';
+
+describe('isOverviewQuestion', () => {
+  it.each([
+    'what is in this file',
+    'please check this file',
+    'Summarize this document',
+    'Give me an overview',
+    'What is this document about?',
+    'tell me about the uploaded pdf',
+    'what are these documents about',
+    'is file me kya hai',
+  ])('overview: %s', (q) => expect(isOverviewQuestion(q)).toBe(true));
+  it.each([
+    'What is a closure in JavaScript?',
+    'What is the hotel cap per night in Bengaluru?',
+    'How many days before travel must flights be booked?',
+  ])('specific: %s', (q) => expect(isOverviewQuestion(q)).toBe(false));
+});
 
 describe('looksLikeInstructions', () => {
   it.each([

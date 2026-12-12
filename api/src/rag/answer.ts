@@ -32,7 +32,12 @@ export interface Answer {
   citations: Citation[];
 }
 
-export function buildPrompt(question: string, passages: Passage[]): string {
+const OVERVIEW_NOTE = `This question asks what a document is about. The passages include its opening pages
+(title, contents, introduction). Describe what the document covers, based only on these passages and with
+citations, and say that the overview is based on its opening pages. Do not reply NOT_FOUND if the
+passages show what the document is about.`;
+
+export function buildPrompt(question: string, passages: Passage[], opts: { overview?: boolean } = {}): string {
   const sources = passages
     .map((p, i) => {
       const pages = p.pageStart === null ? '' : p.pageStart === p.pageEnd ? ` page="${p.pageStart}"` : ` pages="${p.pageStart}-${p.pageEnd}"`;
@@ -40,7 +45,8 @@ export function buildPrompt(question: string, passages: Passage[]): string {
       return `<source id="${i + 1}" document="${title}"${pages}>\n${neutralise(p.content)}\n</source>`;
     })
     .join('\n\n');
-  return `<sources>\n${sources}\n</sources>\n\nQuestion: ${neutralise(question)}`;
+  const note = opts.overview ? `\n\n${OVERVIEW_NOTE}` : '';
+  return `<sources>\n${sources}\n</sources>${note}\n\nQuestion: ${neutralise(question)}`;
 }
 
 // Keep only citations that point at a passage we actually gave the model, renumber them 1..n in
@@ -54,7 +60,11 @@ export function finalise(raw: string, passages: Passage[]): Answer {
     .replace(/\[(?:source|src|passage)\s*(\d{1,2})\]/gi, '[$1]')
     .replace(/\[(\d{1,2}(?:\s*,\s*\d{1,2})+)\]/g, (_, list: string) => list.split(',').map((n) => `[${n.trim()}]`).join(''))
     .replace(/!\[[^\]]*\]\([^)]*\)/g, '') // never render images (data could leak through their URLs)
-    .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1'); // links become plain text
+    .replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1') // links become plain text
+    // Answers are shown as plain text, so markdown emphasis and headings would show as symbols.
+    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+    .replace(/__([^_\n]+)__/g, '$1')
+    .replace(/^#{1,6}\s+(.+?)\s*:?\s*$/gm, '$1:'); // a heading becomes an intro line ("Summary:")
   if (!text || /^\W*NOT_FOUND\b/i.test(text) || (text.length < 40 && /NOT_FOUND/i.test(text))) {
     return { status: 'not_found', text: NOT_FOUND_TEXT, citations: [] };
   }
@@ -116,9 +126,13 @@ export const PART_REMOVED_NOTE = '(Part of the answer was left out because no so
 const NOT_COVERED =
   /\b(not (mention|mentioned|cover|covered|specif\w*|state|stated|say|include|included|provide|provided|contain|list|listed|address|addressed)|no (information|mention|details?|data)|does(?:n't| not) (say|mention|specify|state|cover)|unclear|cannot (find|determine|tell))\b/i;
 
-export async function answer(question: string, passages: Passage[]): Promise<Answer & { flagged: boolean }> {
+export async function answer(
+  question: string,
+  passages: Passage[],
+  opts: { overview?: boolean } = {},
+): Promise<Answer & { flagged: boolean }> {
   if (!passages.length) return { status: 'not_found', text: NOT_FOUND_TEXT, citations: [], flagged: false };
-  const raw = await complete(SYSTEM, buildPrompt(question, passages));
+  const raw = await complete(SYSTEM, buildPrompt(question, passages, opts));
   const result = finalise(raw, passages);
   // A planted instruction works by changing how the model treats OTHER passages, so the answer is
   // flagged when any passage the model saw was suspicious, not only when that passage is cited.

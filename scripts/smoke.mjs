@@ -79,6 +79,8 @@ check(a.status === 'answered' && /7,?500/.test(a.content), 'answer from a table 
 const tableAnswerId = a.id;
 a = await ask(alice, 'What is the meal allowance per day in Guwahati and who approves it?');
 check(a.status === 'answered' && /Manager|Director/.test(a.content), 'answer from a row deep in the table', show(a));
+a = await ask(alice, 'What is in this file?');
+check(a.status === 'answered' && a.citations.length > 0 && /travel/i.test(a.content), 'overview question answered from the opening pages', show(a));
 a = await ask(alice, 'What is the parental leave policy?');
 check(a.status === 'not_found', 'question the documents do not answer -> not found', show(a));
 

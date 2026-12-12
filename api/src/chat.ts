@@ -3,7 +3,7 @@ import { z } from 'zod';
 import { rateLimit } from 'express-rate-limit';
 import { pool, withTx } from './db.js';
 import { requireUser, type AuthedRequest } from './auth.js';
-import { retrieve } from './rag/retrieve.js';
+import { isOverviewQuestion, openingPassages, retrieve } from './rag/retrieve.js';
 import { answer } from './rag/answer.js';
 
 export const chatRouter = Router();
@@ -67,8 +67,16 @@ chatRouter.post('/ask', askLimiter, async (req: AuthedRequest, res) => {
 
   let result;
   try {
-    const passages = await retrieve(userId, question, documentIds ?? null);
-    result = await answer(question, passages);
+    const scope = documentIds ?? null;
+    const overview = isOverviewQuestion(question);
+    let passages = await retrieve(userId, question, scope);
+    if (overview) {
+      // Opening passages first, then the best search hits, without duplicates.
+      const opening = await openingPassages(userId, scope);
+      const seen = new Set(opening.map((p) => p.id));
+      passages = [...opening, ...passages.filter((p) => !seen.has(p.id))].slice(0, 8);
+    }
+    result = await answer(question, passages, { overview });
   } catch (e) {
     console.error('[ask] failed:', (e as Error).message);
     // Free model tiers (e.g. Groq) answer 429 when their per-minute limit is used up.

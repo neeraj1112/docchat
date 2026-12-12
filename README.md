@@ -84,6 +84,9 @@ question ─► embed ─► hybrid search over *this user's current versions on
 - Retrieval is hybrid: exact vector search (cosine) plus PostgreSQL full-text search, merged with reciprocal
   rank fusion. Full-text catches what embeddings blur: clause numbers, amounts, codes, names in tables.
 - The search runs over `chunks` joined to the user's documents and their **current** version only.
+- Questions about a whole document ("what is in this file?", "summarize it") match no single passage, so for
+  those the opening passages (title, contents, introduction) of the selected or newest documents are added,
+  and the model is told to describe what the document covers, still with citations.
 - Passages below a similarity threshold are dropped before the model sees them.
 - The model (temperature 0) gets the passages as numbered `<source>` blocks and strict rules: use only these
   passages, cite every factual sentence as `[n]`, reply `NOT_FOUND` if they don't contain the answer.

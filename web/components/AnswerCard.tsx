@@ -19,8 +19,8 @@ export default function AnswerCard({ message }: { message: Message }) {
       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
         <p className="font-medium">{message.content}</p>
         <p className="mt-1 text-xs text-amber-800">
-          DocChat answers only when your documents support the answer. Try rephrasing, or check that the right document is uploaded
-          and ready.
+          DocChat answers only when your documents support the answer. Try asking about something specific (a topic, term, number
+          or section), or ask “Summarize this document” for an overview. Also check that the right document is uploaded and ready.
         </p>
       </div>
     );

@@ -21,6 +21,10 @@ describe('finalise', () => {
     expect(a.text).toBe('Fee is 10 [1][2]. Term is 2 years [2].');
   });
 
+  it('removes markdown emphasis and headings (answers are plain text)', () => {
+    expect(finalise('## Summary\nThe file is an **interview guide** [1].', [p(1)]).text).toBe('Summary:\nThe file is an interview guide [1].');
+  });
+
   it('accepts the full-width brackets gpt-oss uses', () => {
     expect(finalise('The hotel cap in Bengaluru is 9500 INR【1】.', [p(1)]).text).toBe('The hotel cap in Bengaluru is 9500 INR [1].');
     expect(finalise('Approved by a Manager【2†L4-L6】.', [p(1), p(2)]).text).toBe('Approved by a Manager [1].');
