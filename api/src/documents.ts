@@ -114,6 +114,11 @@ documentsRouter.post('/:id/versions', upload.single('file'), async (req: AuthedR
       const old = await c.query('SELECT storage_path FROM document_versions WHERE document_id = $1 AND storage_path IS NOT NULL', [docId]);
       await c.query('DELETE FROM chunks WHERE document_id = $1', [docId]);
       await c.query(`UPDATE document_versions SET status = 'superseded', storage_path = NULL WHERE document_id = $1`, [docId]);
+      // "Closest matches" shown with earlier not-found answers quote the old version: drop them.
+      await c.query(
+        `UPDATE messages SET related = NULL WHERE user_id = $2 AND related @> jsonb_build_array(jsonb_build_object('document_id', $1::text))`,
+        [docId, req.userId],
+      );
       const v = await c.query(
         `INSERT INTO document_versions (document_id, user_id, version, filename, mime, size_bytes, sha256, storage_path, status)
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'processing') RETURNING id`,
@@ -154,11 +159,17 @@ documentsRouter.delete('/:id', async (req: AuthedRequest, res) => {
     if (ids.length) {
       await c.query('DELETE FROM citations WHERE message_id = ANY($1::uuid[])', [ids]);
       await c.query(
-        `UPDATE messages SET content = 'This answer was removed because a document it was based on was deleted.', status = 'redacted'
+        `UPDATE messages SET content = 'This answer was removed because a document it was based on was deleted.', status = 'redacted',
+                understood_as = NULL, related = NULL
          WHERE id = ANY($1::uuid[]) AND user_id = $2`,
         [ids, req.userId],
       );
     }
+    // Not-found answers may show passages of this document as "closest matches": remove them too.
+    await c.query(
+      `UPDATE messages SET related = NULL WHERE user_id = $2 AND related @> jsonb_build_array(jsonb_build_object('document_id', $1::text))`,
+      [docId, req.userId],
+    );
     await c.query('DELETE FROM documents WHERE id = $1 AND user_id = $2', [docId, req.userId]);
     return f.rows.map((r) => r.storage_path as string);
   });

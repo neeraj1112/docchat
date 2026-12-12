@@ -56,12 +56,23 @@ export interface Citation {
   outdated: boolean;
 }
 
+export interface Related {
+  document_id: string;
+  doc_title: string;
+  version: number;
+  page_start: number | null;
+  page_end: number | null;
+  snippet: string;
+}
+
 export interface Message {
   id: string;
   role: "user" | "assistant";
   content: string;
-  status: "answered" | "not_found" | "redacted" | "error";
+  status: "answered" | "not_found" | "redacted" | "error" | "info";
   flagged?: boolean;
+  understood_as?: string | null;
+  related?: Related[] | null;
   created_at: string;
   citations: Citation[];
 }

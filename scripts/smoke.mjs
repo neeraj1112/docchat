@@ -77,6 +77,10 @@ check(a.status === 'answered' && /14/.test(a.content) && a.citations.length > 0,
 a = await ask(alice, 'What is the hotel cap per night in Bengaluru?');
 check(a.status === 'answered' && /7,?500/.test(a.content), 'answer from a table row', show(a));
 const tableAnswerId = a.id;
+a = await ask(alice, 'and for Mumbai?');
+check(a.status === 'answered' && /9,?000/.test(a.content) && /mumbai/i.test(a.understood_as ?? ''), 'follow-up question understood from the conversation', `${show(a)} | understood as: ${a.understood_as}`);
+a = await ask(alice, 'hi');
+check(a.status === 'info' && a.citations.length === 0, 'small talk gets a friendly reply, not "not found"', a.content.slice(0, 80));
 a = await ask(alice, 'What is the meal allowance per day in Guwahati and who approves it?');
 check(a.status === 'answered' && /Manager|Director/.test(a.content), 'answer from a row deep in the table', show(a));
 a = await ask(alice, 'What is in this file?');

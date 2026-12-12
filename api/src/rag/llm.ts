@@ -73,16 +73,30 @@ export async function embed(
   return out;
 }
 
-export async function complete(system: string, user: string): Promise<string> {
-  const res = await chatClient.chat.completions.create({
-    model: config.llm.model,
-    temperature: 0,
-    ...(config.llm.reasoningEffort ? { reasoning_effort: config.llm.reasoningEffort } : {}),
-    messages: [
-      { role: 'system', content: system },
-      { role: 'user', content: user },
-    ],
-  });
+export async function complete(system: string, user: string, opts: { model?: string } = {}): Promise<string> {
+  const model = opts.model ?? config.llm.model;
+  const fallback = config.llm.fallbackModel && config.llm.fallbackModel !== model ? config.llm.fallbackModel : '';
+  const request = (m: string, maxRetries: number) =>
+    chatClient.chat.completions.create(
+      {
+        model: m,
+        temperature: 0,
+        ...(config.llm.reasoningEffort ? { reasoning_effort: config.llm.reasoningEffort } : {}),
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: user },
+        ],
+      },
+      { maxRetries },
+    );
+  let res;
+  try {
+    // With a fallback model, a rate-limited request switches model at once instead of waiting.
+    res = await request(model, fallback ? 0 : 1);
+  } catch (e) {
+    if (!fallback || (e as { status?: number }).status !== 429) throw e;
+    res = await request(fallback, 1);
+  }
   const text = res.choices[0]?.message?.content ?? '';
   // Reasoning models served through Ollama may prepend their thinking.
   return text.replace(/<think>[\s\S]*?<\/think>/g, '').trim();

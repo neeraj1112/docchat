@@ -99,6 +99,14 @@ export async function migrate(): Promise<void> {
       ALTER TABLE messages ADD COLUMN IF NOT EXISTS flagged boolean NOT NULL DEFAULT false;
       -- 0-100 while a version is being processed (embedding is the slow part)
       ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS progress int NOT NULL DEFAULT 0;
+      -- the question as the app understood it (follow-ups, Hinglish, typos), shown to the user
+      ALTER TABLE messages ADD COLUMN IF NOT EXISTS understood_as text;
+      -- for "not found" answers: the closest passages, offered for the user to read (contains text
+      -- taken from documents, so it is cleared when a document is deleted or replaced)
+      ALTER TABLE messages ADD COLUMN IF NOT EXISTS related jsonb;
+      -- 'info' = a fixed reply to small talk
+      ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_status_check;
+      ALTER TABLE messages ADD CONSTRAINT messages_status_check CHECK (status IN ('answered','not_found','redacted','error','info'));
 
       CREATE TABLE IF NOT EXISTS citations (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

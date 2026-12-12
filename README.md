@@ -88,6 +88,8 @@ question ─► embed ─► hybrid search over *this user's current versions on
   those the opening passages (title, contents, introduction) of the selected or newest documents are added,
   and the model is told to describe what the document covers, still with citations.
 - Passages below a similarity threshold are dropped before the model sees them.
+- Before searching, the message is rewritten into a self-contained question using the last few turns (so
+  follow-ups and Hinglish work), and small talk is told apart from questions (see Decisions).
 - The model (temperature 0) gets the passages as numbered `<source>` blocks and strict rules: use only these
   passages, cite every factual sentence as `[n]`, reply `NOT_FOUND` if they don't contain the answer.
 - The reply is checked in code: citations to passages that weren't given are removed, and **an answer with no
@@ -126,8 +128,14 @@ question ─► embed ─► hybrid search over *this user's current versions on
 - **The old version is deleted, not archived.** Simplest way to guarantee "no answers from the old one".
   Trade-off: no version history or diff, and if the new file fails to process, the document has no content
   until a working file is uploaded (the UI shows the error).
-- **Each question is answered on its own** (no conversation memory). Rewriting follow-ups ("and for Pune?")
-  with the model is a common source of drift; in v1 the user states the full question. The UI says so.
+- **People ask the way they talk, so the question is rewritten first, visibly.** Follow-ups ("and for Mumbai?",
+  "start it from 1"), Hinglish, typos and greetings go through one small model call (a smaller model with its
+  own rate budget) that returns a self-contained English question and its kind (question / overview / small
+  talk). It never answers. Rewriting is a known source of drift, so when the rewrite adds meaning the answer
+  shows "Understood as: …" and a wrong reading is visible at once; spelling fixes are not shown. Small talk
+  gets a fixed reply, not model text, so nothing in it can look like a claim about the documents.
+- **"Not found" is a normal outcome, not an error.** It is shown calmly, with the closest passages labelled
+  "not an answer" for the user to read, and one-click next steps ("Summarize this document").
 - **In-process processing queue.** Uploads are processed in the background inside the API process, one at a
   time, and resumed after a restart. Good for one instance; a real job queue is the next step.
 - **Embeddings inside the app, answers from a hosted model.** Indexing touches every page of every document,
@@ -145,7 +153,6 @@ question ─► embed ─► hybrid search over *this user's current versions on
 
 - **OCR for scanned PDFs**: a heavy dependency with its own accuracy problems. Scanned files are rejected
   with a clear message rather than silently answering nothing.
-- **Conversation memory / follow-up questions**: see above; correctness first.
 - **A document viewer that highlights the passage**: the cited passage text and page are shown instead.
 - **Streaming answers**: answers are short; nice to have.
 - **Email verification and password reset**: need an email provider.
@@ -161,7 +168,8 @@ question ─► embed ─► hybrid search over *this user's current versions on
    split wrongly by the layout heuristics. Two-column articles are the weakest case today.
 3. **Prompt injection is reduced, not solved.** The instruction filter is a heuristic, and a document can
    also simply state false facts ("the fee was later changed to…"), which no filter can tell from real content.
-   That is why sources are always visible.
+   That is why sources are always visible. The question-rewriting step also reads earlier answers (which
+   quote documents); it only produces a search question, and its result is shown as "Understood as".
 4. **Passages go to the model provider.** Indexing stays on the server, but the passages behind each answer
    are sent to the LLM API. Customers with sensitive documents need a provider contract with zero data
    retention (Groq offers a setting for it), or the fully local setup.

@@ -50,6 +50,11 @@ export const config = {
     baseUrl: process.env.LLM_BASE_URL || 'https://api.openai.com/v1',
     apiKey: process.env.LLM_API_KEY || 'not-needed',
     model: process.env.LLM_MODEL || 'gpt-4o-mini',
+    // Rewriting the question (follow-ups, Hinglish) is a small task: a smaller model is enough and,
+    // on Groq, has its own per-minute token budget, leaving the main model's budget for answers.
+    understandModel: process.env.LLM_UNDERSTAND_MODEL || process.env.LLM_MODEL || 'gpt-4o-mini',
+    // Used for an answer when the main model reports its rate limit (HTTP 429). Empty = no fallback.
+    fallbackModel: process.env.LLM_FALLBACK_MODEL || '',
     timeoutMs: num('LLM_TIMEOUT_MS', 90_000),
     // For reasoning models (e.g. gpt-oss on Groq): "low" uses fewer tokens, which matters on
     // free tiers that limit tokens per minute. Sent only when set.

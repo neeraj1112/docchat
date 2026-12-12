@@ -100,6 +100,16 @@ export async function openingPassages(userId: string, documentIds: string[] | nu
 }
 
 export async function retrieve(userId: string, question: string, documentIds: string[] | null): Promise<Passage[]> {
+  return (await retrieveWithNearby(userId, question, documentIds)).passages;
+}
+
+// passages: what the model may use. nearby: the best candidates regardless of the threshold, shown
+// to the user as "closest matches" when there is no answer (never given to the model as sources).
+export async function retrieveWithNearby(
+  userId: string,
+  question: string,
+  documentIds: string[] | null,
+): Promise<{ passages: Passage[]; nearby: Passage[] }> {
   const [qvec] = await embed([question], 'query');
   const kw = keywordQuery(question);
   const r = await pool.query(
@@ -135,8 +145,7 @@ export async function retrieve(userId: string, question: string, documentIds: st
     [userId, pgvector.toSql(qvec), kw, documentIds && documentIds.length ? documentIds : null, config.retrieval.topK * 2],
   );
   const min = config.retrieval.minSimilarity;
-  return r.rows
-    .map((row) => ({
+  const all: Passage[] = r.rows.map((row) => ({
       id: row.id,
       documentId: row.document_id,
       title: row.title,
@@ -148,9 +157,12 @@ export async function retrieve(userId: string, question: string, documentIds: st
       suspicious: row.suspicious,
       similarity: Number(row.similarity),
       keywordRank: row.keyword_rank === null ? null : Number(row.keyword_rank),
-    }))
-    // Weak passages are dropped before the model sees them: a near-miss passage is how a model
-    // ends up answering a question the documents do not answer.
+    }));
+  // Weak passages are dropped before the model sees them: a near-miss passage is how a model
+  // ends up answering a question the documents do not answer.
+  const passages = all
     .filter((p) => p.similarity >= min || (p.keywordRank !== null && p.keywordRank <= 5 && p.similarity >= min - config.retrieval.keywordMargin))
     .slice(0, config.retrieval.topK);
+  const nearby = [...all].sort((a, b) => b.similarity - a.similarity).slice(0, 3);
+  return { passages, nearby };
 }

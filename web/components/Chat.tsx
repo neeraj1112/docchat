@@ -32,9 +32,9 @@ export default function Chat({
   const ready = docs.filter((d) => d.status === "ready");
   const processing = docs.filter((d) => d.status === "processing").length;
 
-  async function ask(e?: React.FormEvent) {
+  async function ask(e?: React.FormEvent, preset?: string) {
     e?.preventDefault();
-    const q = question.trim();
+    const q = (preset ?? question).trim();
     if (!q || asking) return;
     setAsking(true);
     setError("");
@@ -72,7 +72,8 @@ export default function Chat({
               <p className="font-medium text-gray-900">Ask a question about your documents.</p>
               <ul className="mt-2 list-disc space-y-1 pl-5">
                 <li>Answers come only from the documents you uploaded, and every statement links to its source passage and page.</li>
-                <li>If your documents don&apos;t contain the answer, DocChat says so instead of guessing.</li>
+                <li>If your documents don&apos;t contain the answer, DocChat says so instead of guessing, and shows the closest parts it found.</li>
+                <li>Ask in your own words, in English or Hinglish, and follow up on earlier answers.</li>
                 <li>Only the latest version of each document is used.</li>
               </ul>
               {ready.length === 0 && <p className="mt-3 text-amber-700">Upload a document on the left to get started.</p>}
@@ -84,7 +85,7 @@ export default function Chat({
                 <p className="max-w-[80%] whitespace-pre-wrap rounded-2xl rounded-br-sm bg-indigo-600 px-4 py-2 text-sm text-white">{m.content}</p>
               </div>
             ) : (
-              <AnswerCard key={m.id} message={m} />
+              <AnswerCard key={m.id} message={m} onAsk={(q) => void ask(undefined, q)} />
             ),
           )}
           {asking && (
@@ -109,7 +110,7 @@ export default function Chat({
                   </button>
                 </>
               ) : (
-                <>Asking all {ready.length} ready document{ready.length === 1 ? "" : "s"}. Each question is answered on its own.</>
+                <>Asking all {ready.length} ready document{ready.length === 1 ? "" : "s"}. Ask in your own words; follow-up questions work too.</>
               )}
               {processing > 0 && (
                 <span className="ml-1 text-indigo-600">
