@@ -139,6 +139,8 @@ export async function migrate(): Promise<void> {
       -- for "not found" answers: the closest passages, offered for the user to read (contains text
       -- taken from documents, so it is cleared when a document is deleted or replaced)
       ALTER TABLE messages ADD COLUMN IF NOT EXISTS related jsonb;
+      -- true when the answer is an overview built from a document's opening pages (labelled in the UI)
+      ALTER TABLE messages ADD COLUMN IF NOT EXISTS overview boolean NOT NULL DEFAULT false;
       -- 'info' = a fixed reply to small talk
       ALTER TABLE messages DROP CONSTRAINT IF EXISTS messages_status_check;
       ALTER TABLE messages ADD CONSTRAINT messages_status_check CHECK (status IN ('answered','not_found','redacted','error','info'));

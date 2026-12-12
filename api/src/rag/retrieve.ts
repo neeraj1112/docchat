@@ -44,7 +44,7 @@ export function keywordQuery(question: string): string {
 const OVERVIEW = [
   /\b(summar(y|ise|ize|ies|ising|izing)|overview|outline|gist|tl;?dr|table of contents)\b/i,
   /\bwhat('?s| is| are)?\b.{0,25}\b(in|inside|about|covered)\b.{0,15}\b(this|the|that|my|these|uploaded)\b.{0,12}\b(files?|documents?|docs?|pdfs?)\b/i,
-  /\b(check|read|explain|describe|review|tell me about)\b.{0,15}\b(this|the|that|my|these)\b.{0,12}\b(files?|documents?|docs?|pdfs?)\b/i,
+  /\b(check|read|open|show|display|go through|explain|describe|review|tell me about)\b.{0,15}\b(this|the|that|my|these)\b.{0,12}\b(files?|documents?|docs?|pdfs?)\b/i,
   /\bwhat (is|are) (this|these|it|they) (all )?about\b/i,
   /\bwhat('?s| is| are)\s+(this|these|the|that|my)\s+(files?|documents?|docs?|pdfs?)\s+(all\s+)?about\b/i,
   /\b(files?|documents?|docs?|pdfs?)\b.{0,25}\b(kya (hai|likha|diya)|ke baare)/i,
@@ -53,7 +53,7 @@ const OVERVIEW = [
 // A request made only of words like these ("please check", "explain it", "ye file dekho") names no
 // topic, so the only sensible reading is "tell me what is in my document".
 const FILLER = new Set(
-  ('please pls plz kindly check see look read review tell show explain describe summarise summarize give me us it its this that ' +
+  ('please pls plz kindly check see look read open display review tell show explain describe summarise summarize give me us it its this that ' +
     'these those the a an my our file files document documents doc docs pdf pdfs now again ok okay hi hello hey help can could ' +
     'you what whats is are in about here there just quickly karo kar do dekho batao bhai ye yeh isme kya hai ' +
     'ki ka ke bhi me mein isko iski iske isse dekh kro krdo kardo zara jara sab poora pura')

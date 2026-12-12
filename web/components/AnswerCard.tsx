@@ -67,6 +67,11 @@ export default function AnswerCard({ message, onAsk }: { message: Message; onAsk
   return (
     <div className="rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm shadow-sm">
       <UnderstoodAs text={message.understood_as} />
+      {message.overview && (
+        <p className="mb-2 inline-block rounded-full bg-slate-100 px-2 py-0.5 text-[11px] text-slate-600">
+          Overview from the document&apos;s opening pages
+        </p>
+      )}
       {flagged && (
         <p className="mb-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800">
           ⚠ Some of the text used to write this answer reads like instructions to an AI. It was treated as plain content, but check
@@ -182,45 +187,67 @@ function termsFor(answer: string, n: number): { numbers: string[]; words: string
   return { numbers, words };
 }
 
-function highlightLine(line: string, t: { numbers: string[]; words: string[] }): boolean {
-  const l = line.toLowerCase();
-  const digits = line.replace(/,/g, "");
-  const nums = t.numbers.filter((x) => digits.includes(x.replace(/,/g, ""))).length;
-  const words = t.words.filter((w) => l.includes(w)).length;
-  return nums >= 1 && (words >= 1 || t.words.length === 0) || words >= 3;
+type Terms = { numbers: string[]; words: string[] };
+
+// A passage split into table lines and prose sentences; joining the pieces gives the text back exactly.
+function segments(excerpt: string): string[] {
+  const out: string[] = [];
+  excerpt.split("\n").forEach((line, li, lines) => {
+    const parts = line.split(/(?<=[.!?])\s+(?=[A-Z0-9"'(“])/);
+    parts.forEach((p, i) => out.push(i < parts.length - 1 ? `${p} ` : p));
+    if (li < lines.length - 1) out.push("\n");
+  });
+  return out;
 }
 
-function Source({
-  c,
-  terms,
-  open,
-  onToggle,
-}: {
-  c: Citation;
-  terms: { numbers: string[]; words: string[] };
-  open: boolean;
-  onToggle: () => void;
-}) {
+// How well a piece of the passage matches the answer sentences that cite it (numbers weigh most).
+function score(seg: string, t: Terms): number {
+  const l = seg.toLowerCase();
+  const digits = seg.replace(/,/g, "");
+  const nums = t.numbers.filter((x) => digits.includes(x.replace(/,/g, ""))).length;
+  const words = t.words.filter((w) => l.includes(w)).length;
+  return nums * 3 + words;
+}
+
+// The pieces to highlight: the best match and any close to it (at most three).
+function bestPieces(segs: string[], t: Terms): Set<number> {
+  // The "Table (page N) after: ..." line is added by the app, not the document: never pick it.
+  const scored = segs
+    .map((s, i) => ({ i, s: s === "\n" || /^Table \(page \d+\)/.test(s) ? 0 : score(s, t) }))
+    .filter((x) => x.s > 0);
+  const max = Math.max(0, ...scored.map((x) => x.s));
+  if (max < 2) return new Set();
+  return new Set(scored.filter((x) => x.s >= max * 0.7).sort((a, b) => b.s - a.s).slice(0, 3).map((x) => x.i));
+}
+
+function Source({ c, terms, open, onToggle }: { c: Citation; terms: Terms; open: boolean; onToggle: () => void }) {
   const pages = c.page_start === null ? "" : c.page_start === c.page_end ? `page ${c.page_start}` : `pages ${c.page_start}–${c.page_end}`;
+  const segs = segments(c.excerpt);
+  const best = bestPieces(segs, terms);
+  // Preview: the best-matching piece, or the first real line of the passage.
+  const first = [...best].sort((a, b) => a - b)[0];
+  const preview = (first !== undefined ? segs[first] : segs.find((s) => s.trim() && !/^Table \(page/.test(s)) ?? "").trim();
   return (
     <li className={`rounded-lg border ${open ? "border-indigo-300 bg-indigo-50/40" : "border-gray-100"}`}>
-      <button onClick={onToggle} className="flex w-full items-center gap-2 px-2 py-1.5 text-left text-xs">
-        <span className="rounded bg-indigo-100 px-1.5 font-semibold text-indigo-700">{c.label}</span>
-        <span className="truncate font-medium text-gray-800">{c.doc_title}</span>
-        <span className="shrink-0 text-gray-500">
-          v{c.version}
-          {pages && ` · ${pages}`}
+      <button onClick={onToggle} className="w-full px-2 py-1.5 text-left text-xs">
+        <span className="flex items-center gap-2">
+          <span className="rounded bg-indigo-100 px-1.5 font-semibold text-indigo-700">{c.label}</span>
+          <span className="truncate font-medium text-gray-800">{c.doc_title}</span>
+          <span className="shrink-0 text-gray-500">
+            v{c.version}
+            {pages && ` · ${pages}`}
+          </span>
+          {c.outdated && <span className="shrink-0 rounded bg-gray-200 px-1 text-gray-700">old version</span>}
+          {c.suspicious && <span className="shrink-0 rounded bg-amber-100 px-1 text-amber-800">instruction-like text</span>}
+          <span className="ml-auto shrink-0 text-gray-400">{open ? "Hide" : "Show passage"}</span>
         </span>
-        {c.outdated && <span className="shrink-0 rounded bg-gray-200 px-1 text-gray-700">old version</span>}
-        {c.suspicious && <span className="shrink-0 rounded bg-amber-100 px-1 text-amber-800">instruction-like text</span>}
-        <span className="ml-auto text-gray-400">{open ? "Hide" : "Show"}</span>
+        {!open && preview && <span className="mt-0.5 block truncate pl-7 italic text-gray-500">“{preview}”</span>}
       </button>
       {open && (
         <pre className="whitespace-pre-wrap break-words border-t border-gray-100 px-3 py-2 font-sans text-xs text-gray-700">
-          {c.excerpt.split("\n").map((line, i) => (
-            <span key={i} className={highlightLine(line, terms) ? "rounded bg-yellow-200/70" : undefined}>
-              {line}
-              {"\n"}
+          {segs.map((s, i) => (
+            <span key={i} className={best.has(i) ? "rounded bg-yellow-200/80 text-gray-900" : undefined}>
+              {s}
             </span>
           ))}
         </pre>

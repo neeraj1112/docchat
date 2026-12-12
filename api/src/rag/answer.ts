@@ -33,10 +33,11 @@ export interface Answer {
   citations: Citation[];
 }
 
+// The app itself labels overview answers ("from the document's opening pages"), so the model is not
+// asked to say so: such a sentence would carry no citation and be removed by the citation check.
 const OVERVIEW_NOTE = `This question asks what a document is about. The passages include its opening pages
-(title, contents, introduction). Describe what the document covers, based only on these passages and with
-citations, and say that the overview is based on its opening pages. Do not reply NOT_FOUND if the
-passages show what the document is about.`;
+(title, contents, introduction). Describe what the document covers, based only on these passages, with a
+citation on every sentence. Do not reply NOT_FOUND if the passages show what the document is about.`;
 
 export function buildPrompt(question: string, passages: Passage[], opts: { overview?: boolean } = {}): string {
   const sources = passages

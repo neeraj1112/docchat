@@ -17,7 +17,7 @@ const EXCERPT_MAX = 4000;
 const RELATED_SNIPPET = 280;
 const HISTORY_TURNS = 4;
 
-const MESSAGE_COLUMNS = 'id, role, content, status, flagged, understood_as, related, created_at';
+const MESSAGE_COLUMNS = 'id, role, content, status, flagged, understood_as, related, overview, created_at';
 
 chatRouter.get('/messages', async (req: AuthedRequest, res) => {
   const m = await pool.query(
@@ -102,6 +102,7 @@ chatRouter.post('/ask', askLimiter, async (req: AuthedRequest, res) => {
   let result;
   let understoodAs: string | null = null;
   let related: ReturnType<typeof relatedFrom> = null;
+  let isOverview = false;
   try {
     const titles = await pool.query(`SELECT title FROM documents WHERE user_id = $1 ORDER BY updated_at DESC LIMIT 10`, [userId]);
     const u = await understand(question, history, titles.rows.map((r) => r.title as string));
@@ -120,7 +121,8 @@ chatRouter.post('/ask', askLimiter, async (req: AuthedRequest, res) => {
     if (worthShowing(question, u.query)) understoodAs = u.query;
 
     const scope = documentIds ?? null;
-    const overview = u.kind === 'overview' || isOverviewQuestion(question);
+    const overview = u.kind === 'overview' || isOverviewQuestion(question) || isOverviewQuestion(u.query);
+    isOverview = overview;
     const found = await retrieveWithNearby(userId, u.query, scope);
     let passages = found.passages;
     if (overview) {
@@ -150,9 +152,11 @@ chatRouter.post('/ask', askLimiter, async (req: AuthedRequest, res) => {
 
   const saved = await withTx(async (c) => {
     const a = await c.query(
-      `INSERT INTO messages (user_id, role, content, status, flagged, understood_as, related) VALUES ($1, 'assistant', $2, $3, $4, $5, $6)
+      `INSERT INTO messages (user_id, role, content, status, flagged, understood_as, related, overview)
+       VALUES ($1, 'assistant', $2, $3, $4, $5, $6, $7)
        RETURNING ${MESSAGE_COLUMNS}`,
-      [userId, result.text, result.status, result.flagged, understoodAs, related ? JSON.stringify(related) : null],
+      [userId, result.text, result.status, result.flagged, understoodAs, related ? JSON.stringify(related) : null,
+        isOverview && result.status === 'answered'],
     );
     const citations = [];
     for (const ct of result.citations) {

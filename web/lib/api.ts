@@ -73,6 +73,7 @@ export interface Message {
   flagged?: boolean;
   understood_as?: string | null;
   related?: Related[] | null;
+  overview?: boolean;
   created_at: string;
   citations: Citation[];
 }
