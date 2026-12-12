@@ -136,7 +136,7 @@ export default function Chat({
               }}
               rows={2}
               maxLength={2000}
-              placeholder="Ask a question, e.g. “What is the notice period for termination?”"
+              placeholder="Ask anything about your documents, e.g. “Summarize this document” or “What are the key points?”"
               className="flex-1 resize-none rounded-xl border border-gray-300 px-3 py-2 text-sm outline-none focus:border-indigo-500"
             />
             <button
