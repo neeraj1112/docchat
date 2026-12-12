@@ -82,22 +82,100 @@ export function finalise(raw: string, passages: Passage[]): Answer {
   // own sentence and the uncited sentences just before it (back to the previous citation), which is
   // how people and models cite a short run of sentences. Sentences after the last citation of a
   // paragraph are covered by nothing: they are removed, and the user is told.
+  // Numbers are checked too: every number in a sentence must appear in the passages that cover it.
   let removed = false;
-  const paragraphs = text.split('\n').map((line): string | null => {
-    const sentences = line.split(/(?<=[.!?])\s+(?=\S)/).filter((s) => s.trim());
-    if (!sentences.length) return ''; // a blank line the model wrote: keep the spacing
+  const passageNumbers = new Map<number, Set<string>>();
+  const numbersOf = (n: number) => {
+    if (!passageNumbers.has(n)) passageNumbers.set(n, new Set(numbersIn(`${passages[n - 1].title} ${passages[n - 1].content}`)));
+    return passageNumbers.get(n)!;
+  };
+  const numbersSupported = (sentence: string, cites: number[]) =>
+    numbersIn(sentence).every((num) => cites.some((c) => numbersOf(c).has(num)));
+  // The given passage that contains all of a sentence's numbers and shares at least two of its
+  // content words (numbers alone prove nothing: "9000" can be a fee or a hotel cap). 0 = none.
+  const supportingPassage = (sentence: string): number => {
+    const nums = numbersIn(sentence);
+    const words = contentWords(sentence);
+    let best = 0;
+    let bestOverlap = 1;
+    passages.forEach((p, idx) => {
+      if (!nums.every((n) => numbersOf(idx + 1).has(n))) return;
+      const text = `${p.title} ${p.content}`.toLowerCase();
+      const overlap = words.filter((w) => text.includes(w)).length;
+      if (overlap > bestOverlap) {
+        best = idx + 1;
+        bestOverlap = overlap;
+      }
+    });
+    return best;
+  };
+
+  // A block is a run of lines without a blank line between them (a paragraph, or a list whose items
+  // are on separate lines). Coverage works across the whole block: a list whose last item carries the
+  // citation is covered by it, item by item, and each item still passes the number check.
+  const lines = text.split('\n');
+  const outLines: (string | null)[] = new Array(lines.length).fill(null);
+  for (let start = 0; start < lines.length; ) {
+    if (!lines[start].trim()) {
+      outLines[start] = ''; // a blank line the model wrote: keep the spacing
+      start++;
+      continue;
+    }
+    let end = start;
+    while (end < lines.length && lines[end].trim()) end++;
+    const items: { line: number; s: string }[] = [];
+    for (let l = start; l < end; l++) {
+      // Split into sentences, but not after list numbering at the start of a line ("2. Mumbai ...").
+      for (const s of lines[l].split(/(?<=[.!?])(?<!^\s*(?:[-*•]\s*)?\(?\d{1,2}[.)])\s+(?=\S)/)) {
+        if (s.trim()) items.push({ line: l, s });
+      }
+    }
+    const kept = checkBlock(items.map((it) => it.s));
+    const byLine = new Map<number, string[]>();
+    items.forEach((it, k) => {
+      if (kept[k] !== null) byLine.set(it.line, [...(byLine.get(it.line) ?? []), kept[k]!]);
+    });
+    for (let l = start; l < end; l++) outLines[l] = byLine.has(l) ? byLine.get(l)!.join(' ') : null;
+    start = end;
+  }
+
+  // For one block: each sentence as it should appear, or null when it is removed.
+  function checkBlock(sentences: string[]): (string | null)[] {
     const cited = sentences.map((s) => citesIn(s).length > 0);
     const lastCited = cited.lastIndexOf(true);
-    const kept = sentences.filter((s, i) => {
-      if (i <= lastCited) return true;
-      const t = s.trim();
-      if (!/[\p{L}\p{N}]/u.test(t) || t.endsWith(':') || NOT_COVERED.test(t)) return true;
-      removed = true;
-      return false;
+    // The cited sentence that covers each sentence (itself, or the next cited one).
+    const coverIdx: number[] = new Array(sentences.length);
+    for (let i = sentences.length - 1, next = -1; i >= 0; i--) {
+      if (cited[i]) next = i;
+      coverIdx[i] = next;
+    }
+    const numbersOk = sentences.map((s, i) => {
+      if (i > lastCited) return false;
+      if (numbersSupported(s, citesIn(sentences[coverIdx[i]]))) return true;
+      // Models sometimes cite the wrong one of the passages they were given (e.g. one marker after a
+      // long list drawn from two pages). If another given passage holds this sentence's numbers AND
+      // its wording, that passage becomes the sentence's source; otherwise the sentence goes.
+      const k = supportingPassage(s);
+      if (!k) return false;
+      sentences[i] = s.replace(/([.!?]?)\s*$/, ` [${k}]$1`);
+      return true;
     });
-    return kept.length ? kept.join(' ') : null; // null: the whole line was removed
-  });
-  const body = paragraphs
+    return sentences.map((s, i) => {
+      if (i <= lastCited) {
+        // A sentence goes if one of its numbers is not in its sources, and so does a run of
+        // sentences whose covering (cited) sentence went.
+        if (numbersOk[i] && numbersOk[coverIdx[i]]) return sentences[i];
+        removed = true;
+        return null;
+      }
+      const t = s.trim();
+      if (!/[\p{L}\p{N}]/u.test(t) || t.endsWith(':') || NOT_COVERED.test(t)) return s;
+      removed = true;
+      return null;
+    });
+  }
+
+  const body = outLines
     .filter((l): l is string => l !== null)
     .join('\n')
     .replace(/\[(\d{1,2})\]/g, (m, d) => (isValid(Number(d)) ? m : ''))
@@ -123,6 +201,28 @@ export function finalise(raw: string, passages: Passage[]): Answer {
 }
 
 export const PART_REMOVED_NOTE = '(Part of the answer was left out because no source supported it.)';
+
+const COMMON = new Set(
+  'this that with from have were been which their there about would could should into than then they them what when where your will each also only more most such some other these those does done using used page'.split(' '),
+);
+// Distinct words of four or more letters, minus very common ones.
+function contentWords(s: string): string[] {
+  const words = s.replace(/\[\d{1,2}\]/g, ' ').toLowerCase().match(/\p{L}{4,}/gu) ?? [];
+  return [...new Set(words.filter((w) => !COMMON.has(w)))];
+}
+
+// Numbers in a piece of text, in one canonical form so that "4,80,000", "480000" and "₹4,80,000"
+// match, as do "05" and "5". Citation markers and list numbering ("1. ", "2) ") are not numbers.
+export function numbersIn(text: string): string[] {
+  const clean = text
+    .replace(/\[\d{1,2}\]/g, ' ')
+    .replace(/(^|\n)\s*(?:[-*•]\s*)?\(?\d{1,2}[.)]\s+/g, '$1 ');
+  return (clean.match(/\d[\d,]*(?:\.\d+)?/g) ?? []).map((raw) => {
+    const digits = raw.replace(/,/g, '');
+    const n = Number(digits);
+    return Number.isFinite(n) && digits.length <= 15 ? String(n) : digits;
+  });
+}
 
 // Sentences that only say what the documents do NOT cover claim nothing from them, so they may
 // stand without a citation (prompt rule 4 asks the model to say so).

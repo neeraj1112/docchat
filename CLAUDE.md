@@ -20,7 +20,8 @@ only from their documents, with a source for every claim. TypeScript throughout.
 1. **A wrong answer is worse than no answer.** The model answers only from retrieved passages, must cite
    them as `[n]`, and replies `NOT_FOUND` otherwise. In code (`finalise` in `api/src/rag/answer.ts`), a
    sentence not covered by a valid citation is removed (a citation covers its sentence and the uncited ones
-   just before it), and an
+   just before it, across the lines of a block), every number in a sentence must appear in its cited
+   passage (`numbersIn`), and an
    answer left with no valid citation is not shown. Weak passages are dropped before the model sees them.
 2. **Privacy.** Every SQL statement that reads or changes user data filters by the session's `user_id`
    (chunks carry `user_id` too). An id that belongs to another user returns 404, never 403. Uploaded files

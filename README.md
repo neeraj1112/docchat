@@ -97,6 +97,11 @@ question ─► embed ─► hybrid search over *this user's current versions on
 - The reply is checked in code: citations to passages that weren't given are removed, and **an answer with no
   valid citation is not shown**: the user gets "I couldn't find an answer" instead. Links and images are
   stripped and the UI renders plain text.
+- **Numbers are checked against the sources.** Amounts, dates, limits and table cells are where a wrong answer
+  hurts most, so every number in a sentence (in any common format: "4,80,000" = "480000" = "₹4,80,000") must
+  appear in the passage that sentence cites. If the model cited the wrong one of the passages it was given, the
+  passage that holds both the number and the sentence's wording becomes the source instead; if none does, the
+  sentence is removed and the answer says a part was left out.
 
 ---
 
@@ -174,8 +179,9 @@ question ─► embed ─► hybrid search over *this user's current versions on
 ## Biggest risks
 
 1. **A cited answer that its source doesn't actually support.** The citation check proves a source was
-   cited, not that it says what the answer says (for example a misread table cell). Next step: a second pass
-   that checks each sentence against its cited passage, and an evaluation set of real questions.
+   cited; the number check proves every number is in it. Neither proves the words mean the same thing (a
+   number from the right passage but the wrong row or column, or a reversed condition). Next step: a
+   sentence-level check against the cited passage, and an evaluation set of real questions.
 2. **Table extraction on messy PDFs.** Merged cells, multi-column page layouts and rotated tables can be
    split wrongly by the layout heuristics. Two-column articles are the weakest case today.
 3. **Prompt injection is reduced, not solved.** The instruction filter is a heuristic, and a document can
@@ -227,6 +233,11 @@ calling a change done. The main runtime prompt is the system prompt in `api/src/
   failed 5 table questions. The model's raw output (printed from inside the container) was right, but
   gpt-oss writes citations as `【1】`, not `[1]`, so the citation gate found none and refused the answer.
   The parser now accepts those brackets too (unit test added); all 28 checks pass on Groq.
+- **A safety check that cut a correct answer.** The first number check treated each line as its own
+  paragraph, so a 14-day plan written one day per line, with the citation only on the last line, lost days
+  1-13 although every number was in the cited table. Caught by replaying real model answers through the new
+  check offline (`api/scripts/check-raw.ts`); a citation now covers the lines of its block, and each line
+  still has to pass the number check.
 - **A re-index that did not happen.** The first version of the "embedding setting changed → re-index" check
   treated a missing record as "nothing changed" and just stored the new setting, so existing documents kept
   vectors from the old model. Caught by checking document states in the database after the switch; a missing
