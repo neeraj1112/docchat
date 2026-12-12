@@ -8,7 +8,7 @@ DocChat answers **only** from your documents, shows the passage and page behind 
 - `api/`: Express 5 (TypeScript), PostgreSQL 17 with pgvector
 - Answers: any OpenAI-compatible chat API. The default setup uses **Groq's free tier** (fast); OpenAI or a
   local Ollama work by changing three variables.
-- Embeddings: run **inside the API container** (multilingual-e5-small on CPU, baked into the image), so no key
+- Embeddings: run **inside the API container** (all-MiniLM-L6-v2 on CPU, baked into the image), so no key
   or extra service is needed and document text is never sent anywhere to be indexed.
 
 ---
@@ -43,8 +43,10 @@ from text and from table rows, "not found" for questions the documents don't ans
 see, query, replace or delete another user's documents, that a new version replaces the old one, that an
 injected instruction in a document is flagged and ignored, and that deleting a document removes it and the
 answers that quoted it. `samples/` holds the synthetic test documents (`scripts/make-test-docs.cjs` makes them).
-The similarity threshold for the built-in embedding model (0.79) was measured with `api/scripts/calibrate.ts`:
-on the sample documents, questions they answer scored at least 0.82 and questions they don't at most 0.80.
+The similarity threshold for the built-in embedding model (0.36) was measured with `api/scripts/calibrate.ts`:
+on the sample documents, questions they answer scored at least 0.41 and questions they don't at most 0.38; the
+threshold sits below both so that recall comes first, and the model's NOT_FOUND plus the citation check catch
+the rest.
 The OpenAI threshold in `.env.example` (0.30) is only a starting value; run the calibration and the smoke test
 when switching embedding models.
 
@@ -102,7 +104,7 @@ question ─► embed ─► hybrid search over *this user's current versions on
 
 | What users said | What DocChat does |
 |---|---|
-| "A wrong answer is worse than no answer, and I need to see where each answer came from." | Weak passages are filtered out; the model must cite or say NOT_FOUND. Then, in code, every sentence must carry a valid citation (or one citation group that closes its paragraph): a sentence without one is removed and the answer says so, and an answer left with no valid citation is not shown at all. Each answer lists its sources (document, version, page); the exact passage opens with one click, with the lines that match the answer (e.g. the table row) highlighted. |
+| "A wrong answer is worse than no answer, and I need to see where each answer came from." | Weak passages are filtered out; the model must cite or say NOT_FOUND. Then, in code, every sentence must be covered by a valid citation (a citation covers its sentence and the uncited ones just before it): a sentence after the last citation is removed and the answer says so, and an answer left with no valid citation is not shown at all. Each answer lists its sources (document, version, page); the exact passage opens with one click, with the lines that match the answer (e.g. the table row) highlighted. |
 | "My documents are private." | Every query is filtered by the signed-in user (chunks carry `user_id`), and another user's document id returns 404. Files are stored under random names and never served back. httpOnly session cookie, bcrypt passwords, CSRF header check, rate limits on sign-in (per email), sign-up and questions (per user), and no document text or questions in the logs. |
 | "I often upload a newer version." | "Upload new version" replaces the document (uploading a file with the same name asks whether to replace it or keep both). The old version's passages are deleted **in the same transaction** that creates the new version (its file right after), so no answer can come from it, even while the new version is still processing. If the new file fails to process, it can be uploaded again. Earlier chat answers that used the old version are marked "old version". |
 | "My files are long PDFs full of tables." | Layout-aware PDF extraction with table detection, header rows repeated in every table chunk, page numbers on every passage, keyword search for numbers and codes. Up to 25 MB and 1,000 pages per file. |
@@ -139,11 +141,21 @@ question ─► embed ─► hybrid search over *this user's current versions on
 - **In-process processing queue.** Uploads are processed in the background inside the API process, one at a
   time, and resumed after a restart. Good for one instance; a real job queue is the next step.
 - **Embeddings inside the app, answers from a hosted model.** Indexing touches every page of every document,
-  so it runs in the API container (multilingual-e5-small, ~120 MB, CPU): no key, no extra service, nothing
-  sent out to be indexed, and Hindi or other languages work too. Writing answers needs a strong model, so that
-  goes to an API; only the few passages behind each question leave the server. Groq is the default because its
-  free tier is fast and it does not keep inference data by default. Cost: the API image is about 1.9 GB
-  (ONNX runtime plus the model) and embedding a long PDF takes CPU time in the API process.
+  so it runs in the API container (all-MiniLM-L6-v2, ~23 MB, CPU): no key, no extra service, nothing sent
+  out to be indexed. Writing answers needs a strong model, so that goes to an API; only the few passages behind
+  each question leave the server. Groq is the default because its free tier is fast and it does not keep
+  inference data by default. Cost: the API image is about 1.7 GB (ONNX runtime) and embedding a long PDF takes
+  CPU time in the API process.
+- **Indexing speed over multilingual search.** A 241-page PDF (611 passages) took about 90 seconds with
+  multilingual-e5-small. Measured options: an English-only model (all-MiniLM-L6-v2) and embedding only the
+  first 700 characters of each passage were each about 2x faster, both together about 4x; the same PDF now
+  takes about 23 seconds. What it costs: meaning-based search is weak for non-English documents (keyword search
+  still works, and questions in Hindi/Hinglish are translated before searching), and the tail of a long passage
+  is found by keywords only (it is still stored, quoted and shown in full). For multilingual documents, set
+  `EMBED_MODEL=Xenova/multilingual-e5-small` and `EMBED_MAX_CHARS=0`.
+- **Changing the embedding setting re-indexes everything.** Vectors from different models are not comparable,
+  so the setting used is stored; when it changes, every document is processed again on start (its old
+  passages are removed first, so it never answers from mixed vectors).
 - **Provider-agnostic models.** OpenAI-compatible endpoints only, configured by environment variables, so
   the same code runs on Groq, OpenAI, other hosted providers or a local Ollama.
 - **Sessions are signed cookies (JWT, 7 days).** Simple and stateless; signing out clears the cookie but a
@@ -180,10 +192,9 @@ question ─► embed ─► hybrid search over *this user's current versions on
    low, weak passages reach the model. It is configurable (`MIN_SIMILARITY`) and should be tuned on real data.
 7. **"Deleted" still exists in backups and provider logs** for their retention period.
 8. **Scale limits**: exact search, a single in-process worker and CPU embeddings in the API process are fine
-   for a first version, not for thousands of active users. Indexing speed is the visible cost: a 241-page
-   PDF (611 passages) took about 90 seconds on a laptop CPU, almost all of it embedding; the document list
-   shows the percentage while it runs. A smaller English-only model would be about twice as fast; a hosted
-   embedding API or a GPU much faster.
+   for a first version, not for thousands of active users. Indexing is the visible cost: a 241-page PDF takes
+   about 23 seconds on a laptop CPU (the document list shows the percentage). A hosted embedding API or a GPU
+   would be much faster.
 
 ---
 
@@ -216,6 +227,10 @@ calling a change done. The main runtime prompt is the system prompt in `api/src/
   failed 5 table questions. The model's raw output (printed from inside the container) was right, but
   gpt-oss writes citations as `【1】`, not `[1]`, so the citation gate found none and refused the answer.
   The parser now accepts those brackets too (unit test added); all 28 checks pass on Groq.
+- **A re-index that did not happen.** The first version of the "embedding setting changed → re-index" check
+  treated a missing record as "nothing changed" and just stored the new setting, so existing documents kept
+  vectors from the old model. Caught by checking document states in the database after the switch; a missing
+  record with existing passages now also triggers a re-index.
 - **"Listening" when it wasn't.** The server logged "API listening" although the port was already taken
   (Express 5 passes the listen error to the callback). Caught because the health check returned a 404 from a
   different app; the server now exits with a clear error.

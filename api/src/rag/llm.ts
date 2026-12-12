@@ -39,6 +39,8 @@ export async function embed(
   onProgress?: (done: number, total: number) => Promise<void> | void,
 ): Promise<number[][]> {
   const prefix = purpose === 'document' ? config.embed.docPrefix : config.embed.queryPrefix;
+  const max = purpose === 'document' ? config.embed.maxChars : 0;
+  if (max > 0) texts = texts.map((t) => (t.length > max ? t.slice(0, max) : t));
   const local = config.embed.provider === 'local';
   const size = local ? LOCAL_BATCH : BATCH;
   // Work in length order (similar lengths batch with little padding) and put results back in place.

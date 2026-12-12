@@ -17,15 +17,21 @@ function num(name: string, def: number): number {
 function embedConfig() {
   const provider = process.env.EMBED_PROVIDER === 'local' ? 'local' : 'api';
   const local = provider === 'local';
+  const model = process.env.EMBED_MODEL || (local ? LOCAL_EMBED_MODEL : 'text-embedding-3-small');
+  const e5 = /e5/i.test(model);
   return {
     provider,
     baseUrl: process.env.EMBED_BASE_URL || process.env.LLM_BASE_URL || 'https://api.openai.com/v1',
     apiKey: process.env.EMBED_API_KEY || process.env.LLM_API_KEY || 'not-needed',
-    model: process.env.EMBED_MODEL || (local ? LOCAL_EMBED_MODEL : 'text-embedding-3-small'),
+    model,
+    e5,
     dim: num('EMBED_DIM', local ? 384 : 1536),
-    // Some models (e5, nomic-embed-text) want different prefixes for documents and queries.
-    docPrefix: process.env.EMBED_DOC_PREFIX ?? (local ? 'passage: ' : ''),
-    queryPrefix: process.env.EMBED_QUERY_PREFIX ?? (local ? 'query: ' : ''),
+    // e5 models want different prefixes for documents and queries (nomic-embed-text too).
+    docPrefix: process.env.EMBED_DOC_PREFIX ?? (e5 ? 'passage: ' : ''),
+    queryPrefix: process.env.EMBED_QUERY_PREFIX ?? (e5 ? 'query: ' : ''),
+    // Only the first N characters of each passage are embedded (0 = all). Cost of the speed-up:
+    // the rest of a long passage is found by keyword search only. It is still stored and shown whole.
+    maxChars: num('EMBED_MAX_CHARS', local ? 700 : 0),
     // OpenAI text-embedding-3-* accept a "dimensions" parameter; most other servers reject it.
     sendDimensions: process.env.EMBED_SEND_DIMENSIONS === 'true',
     // Where the local model files are kept (baked into the Docker image at build time).
@@ -68,10 +74,12 @@ export const config = {
     // How many passages the model sees for one question.
     topK: num('RETRIEVAL_TOP_K', 8),
     // Passages below this cosine similarity are dropped before the model sees them. The scale
-    // depends on the embedding model: e5 models score everything high (on the sample documents,
-    // questions they answer scored >= 0.82 and questions they don't <= 0.80; see scripts/calibrate.ts).
-    minSimilarity: num('MIN_SIMILARITY', localEmbed ? 0.79 : 0.35),
+    // depends on the embedding model (measured with scripts/calibrate.ts on the sample documents):
+    // all-MiniLM-L6-v2 + 700 chars: answerable >= 0.41, unanswerable <= 0.38 -> 0.36 (recall first;
+    // the model's NOT_FOUND and the citation check catch the rest);
+    // multilingual-e5-small: answerable >= 0.82, unanswerable <= 0.80 -> 0.79.
+    minSimilarity: num('MIN_SIMILARITY', localEmbed ? (embed.e5 ? 0.79 : 0.36) : 0.35),
     // A passage that ranks top-5 on keywords may be up to this much below minSimilarity.
-    keywordMargin: num('KEYWORD_MARGIN', localEmbed ? 0.04 : 0.1),
+    keywordMargin: num('KEYWORD_MARGIN', localEmbed && embed.e5 ? 0.04 : 0.1),
   },
 };

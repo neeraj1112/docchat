@@ -20,6 +20,41 @@ export async function withTx<T>(fn: (c: pg.PoolClient) => Promise<T>): Promise<T
   }
 }
 
+// Vectors from different embedding models (or different input lengths) are not comparable. The
+// setting the stored vectors were made with is remembered; when it changes, every current document
+// is queued to be indexed again on start (its passages are removed first, so a document never
+// answers from a mix of old and new vectors). Chat history keeps its quoted sources.
+async function reindexIfEmbeddingChanged(client: pg.PoolClient) {
+  const signature = `${config.embed.provider}:${config.embed.model}:${config.embed.maxChars}:${config.embed.docPrefix}`;
+  await client.query(`CREATE TABLE IF NOT EXISTS app_meta (key text PRIMARY KEY, value text NOT NULL)`);
+  const r = await client.query(`SELECT value FROM app_meta WHERE key = 'embedding'`);
+  const stored: string | undefined = r.rows[0]?.value;
+  if (stored === signature) return;
+  // No record but passages exist: they were made with an unknown setting, so they are redone too.
+  const hasChunks = stored === undefined && (await client.query('SELECT 1 FROM chunks LIMIT 1')).rowCount;
+  if (stored !== undefined || hasChunks) {
+    await client.query('BEGIN');
+    try {
+      const v = await client.query(
+        `UPDATE document_versions SET status = 'processing', progress = 0, error = NULL
+         WHERE status = 'ready' AND storage_path IS NOT NULL RETURNING id`,
+      );
+      await client.query(`DELETE FROM chunks WHERE version_id = ANY($1::uuid[])`, [v.rows.map((x) => x.id)]);
+      await client.query(
+        `INSERT INTO app_meta (key, value) VALUES ('embedding', $1) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+        [signature],
+      );
+      await client.query('COMMIT');
+      console.log(`[start] embedding setting changed (${stored ?? 'unknown'} -> ${signature}): re-indexing ${v.rowCount} document(s)`);
+    } catch (e) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw e;
+    }
+  } else {
+    await client.query(`INSERT INTO app_meta (key, value) VALUES ('embedding', $1)`, [signature]);
+  }
+}
+
 // Schema is created on start. The embedding size is part of the schema, so changing the
 // embedding model to one with another size needs a fresh database (see README).
 export async function migrate(): Promise<void> {
@@ -132,6 +167,7 @@ export async function migrate(): Promise<void> {
     if (t !== `vector(${dim})`) {
       throw new Error(`Database stores ${t} but EMBED_DIM=${dim}. Use a fresh database or the matching embedding model.`);
     }
+    await reindexIfEmbeddingChanged(client);
   } finally {
     await client.query('SELECT pg_advisory_unlock(424242)').catch(() => {});
     client.release();

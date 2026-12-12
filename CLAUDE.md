@@ -11,7 +11,7 @@ only from their documents, with a source for every claim. TypeScript throughout.
 - `web/`: Next.js 16 (App Router) + Tailwind 4. It is a client-side app; `/api/*` is rewritten to the API, so
   the browser only talks to one origin.
 - Answers: any OpenAI-compatible chat endpoint (Groq by default), chosen by environment variables
-  (`.env.example`). Embeddings: in-process (`EMBED_PROVIDER=local`, multilingual-e5-small via
+  (`.env.example`). Embeddings: in-process (`EMBED_PROVIDER=local`, all-MiniLM-L6-v2 via
   @huggingface/transformers) or an OpenAI-compatible API. Changing the embedding model changes the vector
   size and the similarity scale: re-run `api/scripts/calibrate.ts` and set `MIN_SIMILARITY`.
 
@@ -19,7 +19,8 @@ only from their documents, with a source for every claim. TypeScript throughout.
 
 1. **A wrong answer is worse than no answer.** The model answers only from retrieved passages, must cite
    them as `[n]`, and replies `NOT_FOUND` otherwise. In code (`finalise` in `api/src/rag/answer.ts`), a
-   sentence without a valid citation is removed (one citation group closing a paragraph covers it), and an
+   sentence not covered by a valid citation is removed (a citation covers its sentence and the uncited ones
+   just before it), and an
    answer left with no valid citation is not shown. Weak passages are dropped before the model sees them.
 2. **Privacy.** Every SQL statement that reads or changes user data filters by the session's `user_id`
    (chunks carry `user_id` too). An id that belongs to another user returns 404, never 403. Uploaded files

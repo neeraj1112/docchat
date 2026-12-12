@@ -58,6 +58,11 @@ describe('finalise', () => {
     expect(a.text).toBe('The meal allowance in Guwahati is 1400 INR. It is approved by a Manager [1][2].');
   });
 
+  it('lets a citation cover the uncited sentences just before it', () => {
+    const a = finalise('A closure keeps its scope. It can use captured variables [2]. All functions are closures [1].', [p(1), p(2)]);
+    expect(a.text).toBe('A closure keeps its scope. It can use captured variables [1]. All functions are closures [2].');
+  });
+
   it('moves markers written after the full stop into the sentence', () => {
     expect(finalise('Booking is 14 days ahead. [1]', [p(1)]).text).toBe('Booking is 14 days ahead [1].');
   });
