@@ -68,7 +68,15 @@ async function processVersion(versionId: string) {
 
   // The title goes into the embedded text (not the stored text) so that questions naming a
   // document find its passages.
-  const vectors = await embed(chunks.map((c) => `Document: ${v.title}\n${c.content}`), 'document');
+  // Report progress (at most every 2 s) so a long document shows "processing… 40%" instead of
+  // looking stuck. Reading the file and extracting text count as the first 5%.
+  let lastReport = 0;
+  const vectors = await embed(chunks.map((c) => `Document: ${v.title}\n${c.content}`), 'document', async (done, total) => {
+    if (Date.now() - lastReport < 2000 && done < total) return;
+    lastReport = Date.now();
+    const pct = 5 + Math.floor((done / total) * 94);
+    await pool.query(`UPDATE document_versions SET progress = $2 WHERE id = $1 AND status = 'processing'`, [versionId, pct]);
+  });
   const flagged = chunks.map((c) => looksLikeInstructions(c.content));
   const warnings = [...extracted.warnings];
   const nFlagged = flagged.filter(Boolean).length;

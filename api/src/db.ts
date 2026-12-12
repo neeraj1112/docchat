@@ -97,6 +97,8 @@ export async function migrate(): Promise<void> {
       CREATE INDEX IF NOT EXISTS messages_user_idx ON messages(user_id, created_at);
       -- true when any passage given to the model for this answer looked like instructions to an AI
       ALTER TABLE messages ADD COLUMN IF NOT EXISTS flagged boolean NOT NULL DEFAULT false;
+      -- 0-100 while a version is being processed (embedding is the slow part)
+      ALTER TABLE document_versions ADD COLUMN IF NOT EXISTS progress int NOT NULL DEFAULT 0;
 
       CREATE TABLE IF NOT EXISTS citations (
         id uuid PRIMARY KEY DEFAULT gen_random_uuid(),

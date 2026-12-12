@@ -50,8 +50,19 @@ const OVERVIEW = [
   /\b(files?|documents?|docs?|pdfs?)\b.{0,25}\b(kya (hai|likha|diya)|ke baare)/i,
 ];
 
+// A request made only of words like these ("please check", "explain it", "ye file dekho") names no
+// topic, so the only sensible reading is "tell me what is in my document".
+const FILLER = new Set(
+  ('please pls plz kindly check see look read review tell show explain describe summarise summarize give me us it its this that ' +
+    'these those the a an my our file files document documents doc docs pdf pdfs now again ok okay hi hello hey help can could ' +
+    'you what whats is are in about here there just quickly karo kar do dekho batao bhai ye yeh isme kya hai')
+    .split(' '),
+);
+
 export function isOverviewQuestion(question: string): boolean {
-  return OVERVIEW.some((re) => re.test(question));
+  if (OVERVIEW.some((re) => re.test(question))) return true;
+  const words = question.toLowerCase().match(/[\p{L}\p{M}\p{N}']+/gu) ?? [];
+  return words.length > 0 && words.length <= 8 && words.every((w) => FILLER.has(w.replace(/'/g, '')));
 }
 
 // Opening passages of the selected documents, or of the most recently updated ones (at most 3).

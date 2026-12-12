@@ -172,7 +172,10 @@ question ─► embed ─► hybrid search over *this user's current versions on
    low, weak passages reach the model. It is configurable (`MIN_SIMILARITY`) and should be tuned on real data.
 7. **"Deleted" still exists in backups and provider logs** for their retention period.
 8. **Scale limits**: exact search, a single in-process worker and CPU embeddings in the API process are fine
-   for a first version, not for thousands of active users.
+   for a first version, not for thousands of active users. Indexing speed is the visible cost: a 241-page
+   PDF (611 passages) took about 90 seconds on a laptop CPU, almost all of it embedding; the document list
+   shows the percentage while it runs. A smaller English-only model would be about twice as fast; a hosted
+   embedding API or a GPU much faster.
 
 ---
 

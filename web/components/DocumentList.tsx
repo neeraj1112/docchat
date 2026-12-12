@@ -243,7 +243,9 @@ export default function DocumentList({
 }
 
 function Status({ doc }: { doc: Doc }) {
-  if (doc.status === "processing") return <span className="text-indigo-600">processing…</span>;
+  if (doc.status === "processing") {
+    return <span className="text-indigo-600">processing… {doc.progress ? `${doc.progress}%` : ""}</span>;
+  }
   if (doc.status === "failed") return <span className="text-red-600">failed</span>;
   return <span className="text-green-700">ready</span>;
 }

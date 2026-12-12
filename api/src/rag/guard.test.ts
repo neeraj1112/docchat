@@ -12,6 +12,10 @@ describe('isOverviewQuestion', () => {
     'tell me about the uploaded pdf',
     'what are these documents about',
     'is file me kya hai',
+    'please check',
+    'now check this',
+    'explain it',
+    'ye file dekho bhai',
   ])('overview: %s', (q) => expect(isOverviewQuestion(q)).toBe(true));
   it.each([
     'What is a closure in JavaScript?',

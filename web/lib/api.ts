@@ -40,6 +40,7 @@ export interface Doc {
   chunk_count: number | null;
   warnings: string[];
   size_bytes: number;
+  progress?: number;
   updated_at: string;
 }
 

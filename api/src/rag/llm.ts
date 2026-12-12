@@ -8,7 +8,9 @@ export const chatClient = new OpenAI({ baseURL: config.llm.baseUrl, apiKey: conf
 const embedClient = new OpenAI({ baseURL: config.embed.baseUrl, apiKey: config.embed.apiKey, timeout: config.llm.timeoutMs, maxRetries: 1 });
 
 const BATCH = 32;
-const LOCAL_BATCH = 16;
+// Measured on a 241-page PDF in the API container: texts sorted by length in batches of 8 embed
+// about 25% faster than unsorted batches of 16 (less padding); more ONNX threads were slower.
+const LOCAL_BATCH = 8;
 
 type Extractor = (texts: string[], opts: { pooling: 'mean'; normalize: boolean }) => Promise<{ tolist(): number[][] }>;
 let extractor: Promise<Extractor> | null = null;
@@ -31,13 +33,21 @@ export async function warmUpEmbeddings(): Promise<void> {
   if (config.embed.provider === 'local') await embed(['warm-up'], 'query');
 }
 
-export async function embed(texts: string[], purpose: 'document' | 'query'): Promise<number[][]> {
+export async function embed(
+  texts: string[],
+  purpose: 'document' | 'query',
+  onProgress?: (done: number, total: number) => Promise<void> | void,
+): Promise<number[][]> {
   const prefix = purpose === 'document' ? config.embed.docPrefix : config.embed.queryPrefix;
-  const out: number[][] = [];
   const local = config.embed.provider === 'local';
   const size = local ? LOCAL_BATCH : BATCH;
-  for (let i = 0; i < texts.length; i += size) {
-    const input = texts.slice(i, i + size).map((t) => prefix + t);
+  // Work in length order (similar lengths batch with little padding) and put results back in place.
+  const order = texts.map((_, i) => i);
+  if (local) order.sort((a, b) => texts[a].length - texts[b].length);
+  const out: number[][] = new Array(texts.length);
+  for (let i = 0; i < order.length; i += size) {
+    const idx = order.slice(i, i + size);
+    const input = idx.map((k) => prefix + texts[k]);
     let vectors: number[][];
     if (local) {
       const ex = await localExtractor();
@@ -52,12 +62,13 @@ export async function embed(texts: string[], purpose: 'document' | 'query'): Pro
       });
       vectors = [...res.data].sort((a, b) => a.index - b.index).map((d) => d.embedding as number[]);
     }
-    for (const v of vectors) {
+    vectors.forEach((v, j) => {
       if (v.length !== config.embed.dim) {
         throw new Error(`Embedding model returned ${v.length} dimensions, EMBED_DIM is ${config.embed.dim}`);
       }
-    }
-    out.push(...vectors);
+      out[idx[j]] = v;
+    });
+    if (onProgress) await onProgress(Math.min(i + size, order.length), order.length);
   }
   return out;
 }

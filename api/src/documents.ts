@@ -59,7 +59,7 @@ async function store(userId: string, buf: Buffer, kind: string): Promise<string>
 
 const LIST_SQL = `
   SELECT d.id, d.title, d.current_version AS version, d.created_at, d.updated_at,
-         v.filename, v.status, v.error, v.page_count, v.chunk_count, v.warnings, v.size_bytes, v.created_at AS version_created_at
+         v.filename, v.status, v.error, v.page_count, v.chunk_count, v.warnings, v.size_bytes, v.progress, v.created_at AS version_created_at
   FROM documents d
   JOIN document_versions v ON v.document_id = d.id AND v.version = d.current_version
   WHERE d.user_id = $1`;
